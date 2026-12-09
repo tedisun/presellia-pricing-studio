@@ -13,6 +13,7 @@ document.addEventListener( 'DOMContentLoaded', () => {
 	}
 
 	initTiersEditors();
+	checkAllTierMismatches();
 	recalcAll();
 	bindEvents();
 	loadAnalytics();
@@ -197,6 +198,80 @@ function collectTiersFromEditor( id ) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Synchro prix revendeur ↔ premier palier                              */
+/* ------------------------------------------------------------------ */
+
+// Le portail revendeur affiche et facture le premier palier dès qu'il en
+// existe — le prix revendeur plat est alors ignoré. Les deux doivent donc
+// toujours rester identiques.
+
+function getFirstTierInput( id ) {
+	const tiersRow = document.querySelector( '.pps-tiers-row[data-for="' + id + '"]' );
+	if ( ! tiersRow ) return null;
+	let best = null;
+	let bestMin = Infinity;
+	tiersRow.querySelectorAll( '.pps-tier-row' ).forEach( tr => {
+		const min = parseInt( tr.querySelector( '.pps-tier-min' )?.value, 10 );
+		if ( min >= 1 && min < bestMin ) {
+			bestMin = min;
+			best = tr.querySelector( '.pps-tier-price' );
+		}
+	} );
+	return best;
+}
+
+function syncFlatToFirstTier( row ) {
+	const id    = parseInt( row.dataset.id, 10 );
+	const input = getFirstTierInput( id );
+	if ( input ) {
+		input.value = row.querySelector( '.pps-partner-price' )?.value || '';
+		collectTiersFromEditor( id );
+	}
+	setTierMismatch( row, null );
+}
+
+function syncFirstTierToFlat( id ) {
+	const row   = document.querySelector( 'tr[data-id="' + id + '"]' );
+	const input = getFirstTierInput( id );
+	if ( ! row || ! input ) return;
+	const flat = row.querySelector( '.pps-partner-price' );
+	if ( flat && parseFloat( input.value ) > 0 ) {
+		flat.value = input.value;
+		recalcRow( row );
+	}
+	setTierMismatch( row, null );
+}
+
+function setTierMismatch( row, portalPrice ) {
+	const cell = row.querySelector( '.pps-col-partner-price' );
+	if ( ! cell ) return;
+	let warn = cell.querySelector( '.pps-tier-mismatch' );
+	if ( portalPrice === null ) {
+		warn?.remove();
+		return;
+	}
+	if ( ! warn ) {
+		warn = document.createElement( 'div' );
+		warn.className = 'pps-tier-mismatch';
+		warn.style.cssText = 'color:#b45309;font-size:11px;line-height:1.3;margin-top:3px;';
+		cell.appendChild( warn );
+	}
+	warn.textContent = '⚠ Le portail affiche ' + formatCfa( portalPrice ) + ' (palier 1). Modifiez l’un des deux pour aligner.';
+}
+
+function checkAllTierMismatches() {
+	document.querySelectorAll( 'tr[data-id][data-has-vars="0"]' ).forEach( row => {
+		const id    = parseInt( row.dataset.id, 10 );
+		const tiers = ( tiersMap[ id ] || [] ).filter( t => t.min >= 1 && t.price > 0 ).sort( ( a, b ) => a.min - b.min );
+		if ( ! tiers.length ) return;
+		const flat = parseFloat( row.querySelector( '.pps-partner-price' )?.value ) || 0;
+		if ( Math.abs( flat - tiers[ 0 ].price ) > 0.0001 ) {
+			setTierMismatch( row, tiers[ 0 ].price );
+		}
+	} );
+}
+
+/* ------------------------------------------------------------------ */
 /* Toggle variations                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -231,13 +306,24 @@ function bindEvents() {
 			handleUsdChange( row, e.target );
 		} else if ( e.target.classList.contains( 'pps-cost-cfa' ) ) {
 			handleCfaChange( row, e.target );
+		} else if ( e.target.classList.contains( 'pps-partner-price' ) ) {
+			syncFlatToFirstTier( row );
+			recalcRow( row );
 		} else if (
-			e.target.classList.contains( 'pps-partner-price' ) ||
 			e.target.classList.contains( 'pps-price-regular' ) ||
 			e.target.classList.contains( 'pps-price-sale' )
 		) {
 			recalcRow( row );
 		}
+	} );
+
+	// Paliers : le prix du premier palier (plus petite quantité) est celui que
+	// le portail affiche et facture — on le recopie dans le prix revendeur.
+	table.addEventListener( 'input', e => {
+		if ( ! e.target.classList.contains( 'pps-tier-price' ) && ! e.target.classList.contains( 'pps-tier-min' ) ) return;
+		const tiersRow = e.target.closest( '.pps-tiers-row' );
+		if ( ! tiersRow ) return;
+		syncFirstTierToFlat( parseInt( tiersRow.dataset.for, 10 ) );
 	} );
 
 	table.addEventListener( 'click', e => {

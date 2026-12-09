@@ -1,5 +1,12 @@
 # Changelog — Presellia Pricing Studio
 
+## [1.3.0] — 2026-12-09
+
+### Correctif — prix revendeur sans effet sur le portail
+- Le portail revendeur affiche et facture le **premier palier** dès qu'un produit a des paliers : modifier le seul champ "Prix revendeur" n'avait donc aucun effet (depuis la désactivation de PPB, qui alignait les deux). 14 produits concernés le 2026-12-09.
+- Sauvegarde : le prix revendeur et le premier palier sont désormais alignés côté serveur — celui des deux qui a été modifié est recopié sur l'autre. Si aucun n'a changé, rien n'est écrasé.
+- Écran : saisir l'un recopie l'autre en direct ; un avertissement orange signale les produits dont le prix revendeur diffère du palier 1 (et indique le prix réellement affiché sur le portail).
+
 ## [1.2.0] — 2026-04-19
 
 ### Prix client éditables

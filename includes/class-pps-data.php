@@ -82,7 +82,67 @@ class PPS_Data {
 	// Save (un produit)
 	// -------------------------------------------------------------------------
 
+	/**
+	 * Aligne prix revendeur plat et premier palier avant sauvegarde.
+	 *
+	 * Le portail revendeur (presellia-headless-bridge) affiche et facture le
+	 * PREMIER PALIER dès qu'un produit a des paliers — le prix plat est alors
+	 * ignoré. Sans cet alignement, modifier le seul champ "Prix revendeur"
+	 * d'un produit à paliers n'avait aucun effet sur le portail (constaté le
+	 * 2026-12-09 sur 14 produits).
+	 *
+	 * Règle : on compare aux valeurs stockées pour savoir lequel des deux a
+	 * été modifié, et on recopie la nouvelle valeur sur l'autre. Si aucun des
+	 * deux n'a changé, on ne touche à rien (pas d'écrasement silencieux d'un
+	 * écart existant — l'écran le signale pour décision manuelle).
+	 */
+	private static function reconcile_partner_pricing( int $id, array $data ): array {
+		if ( ! array_key_exists( 'partner_price', $data ) || ! array_key_exists( 'partner_tiers', $data ) ) {
+			return $data;
+		}
+
+		$tiers = [];
+		foreach ( (array) $data['partner_tiers'] as $tier ) {
+			$min   = isset( $tier['min'] ) ? (int) $tier['min'] : 0;
+			$price = isset( $tier['price'] ) ? (float) $tier['price'] : 0;
+			if ( $min >= 1 && $price > 0 ) {
+				$tiers[] = [ 'min' => $min, 'price' => $price ];
+			}
+		}
+		usort( $tiers, fn( $a, $b ) => $a['min'] - $b['min'] );
+
+		if ( empty( $tiers ) ) {
+			$data['partner_tiers'] = [];
+			return $data;
+		}
+
+		$new_flat = is_numeric( $data['partner_price'] ) ? (float) $data['partner_price'] : 0.0;
+
+		$stored_flat_raw = get_post_meta( $id, self::META_PARTNER_PRICE, true );
+		$stored_flat     = is_numeric( $stored_flat_raw ) ? (float) $stored_flat_raw : 0.0;
+		$stored_tiers    = json_decode( (string) get_post_meta( $id, self::META_PARTNER_TIERS, true ), true );
+		$stored_first    = is_array( $stored_tiers ) && ! empty( $stored_tiers )
+			? (float) ( $stored_tiers[0]['price'] ?? 0 )
+			: 0.0;
+
+		$flat_changed  = abs( $new_flat - $stored_flat ) > 0.0001;
+		$first_changed = abs( $tiers[0]['price'] - $stored_first ) > 0.0001;
+
+		if ( $flat_changed && ! $first_changed && $new_flat > 0 ) {
+			// Seul le prix plat a bougé → il devient le premier palier.
+			$tiers[0]['price'] = $new_flat;
+		} elseif ( $first_changed || $flat_changed ) {
+			// Le premier palier a bougé (ou le plat a été vidé) → le plat suit.
+			$data['partner_price'] = (string) $tiers[0]['price'];
+		}
+
+		$data['partner_tiers'] = $tiers;
+		return $data;
+	}
+
 	public static function save_product_data( int $id, array $data ): void {
+		$data = self::reconcile_partner_pricing( $id, $data );
+
 		if ( array_key_exists( 'cost_cfa', $data ) ) {
 			$val = (string) $data['cost_cfa'];
 			if ( '' === $val || ! is_numeric( $val ) ) {
